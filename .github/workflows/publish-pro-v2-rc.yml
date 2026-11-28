@@ -79,7 +79,7 @@ jobs:
           rm -rf rcdir
           mkdir rcdir
           unzip -q repaired.zip -d rcdir
-          curl -fL --retry 4 --retry-all-errors -o rcdir/LICENSE-SIGLIP2.txt https://www.apache.org/licenses/LICENSE-2.0.txt
+          curl -fL --retry 4 --retry-all-errors -o rcdir/LICENSE-SIGLIP2.txt https://raw.githubusercontent.com/google-research/big_vision/main/LICENSE
           curl -fL --retry 4 --retry-all-errors -o rcdir/LICENSE-DINOV2.txt https://raw.githubusercontent.com/facebookresearch/dinov2/main/LICENSE
           cat >> rcdir/THIRD_PARTY_NOTICES.txt <<'EOF'
 
