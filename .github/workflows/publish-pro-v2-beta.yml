@@ -1,0 +1,263 @@
+name: Build LAB8 Intelligence Pro v2 beta
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-pro-v2-beta.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-pro-v2-beta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Prepare vocabulary build dependencies
+        shell: bash
+        run: |
+          python -m pip install 'numpy<3' onnxruntime==1.23.2 tokenizers==0.22.1
+
+      - name: Download pinned LAB8 base models
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package work
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-yolox-v1.onnx             "https://huggingface.co/opencv/object_detection_yolox/resolve/main/object_detection_yolox_2022nov.onnx"
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-scene-v1.onnx             "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6ef1ebc8b0766a7a8d11b146462c99cdf74dd22d/onnx/vision_model_quantized.onnx"
+          curl -fL --retry 5 --retry-all-errors -o work/text.onnx             "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6ef1ebc8b0766a7a8d11b146462c99cdf74dd22d/onnx/text_model_quantized.onnx"
+          curl -fL --retry 5 --retry-all-errors -o work/tokenizer.json             "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6ef1ebc8b0766a7a8d11b146462c99cdf74dd22d/tokenizer.json"
+
+      - name: Download Pro v2 spatial intelligence models
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Depth Anything 3 Base INT8: Apache-2.0 upstream weights, CPU-oriented ONNX export.
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-depth-da3-base-int8-v2.onnx             "https://huggingface.co/jlampel/depth-anything-3-base-onnx-int8/resolve/main/da3_base_int8.onnx"
+
+          # MobileSAM: Apache-2.0 weights with MIT ONNX export.
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-mobilesam-encoder-v2.onnx             "https://huggingface.co/t9749/mobilesam-onnx/resolve/main/mobile_sam_image_encoder.onnx"
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-mobilesam-decoder-v2.onnx             "https://huggingface.co/t9749/mobilesam-onnx/resolve/main/sam_mask_decoder_single.onnx"
+
+      - name: Verify all pinned model hashes and sizes
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063  package/lab8-yolox-v1.onnx" | sha256sum -c -
+          echo "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299  package/lab8-scene-v1.onnx" | sha256sum -c -
+          echo "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a  work/text.onnx" | sha256sum -c -
+          echo "86dd3200ed2506fe4d394b6526691f5c4591d88f51d3f42520aaee0b85387aaf  package/lab8-depth-da3-base-int8-v2.onnx" | sha256sum -c -
+          echo "580f5fb648ea1062c0aabc26217aed56921985f03f0cbbd852bba81d760cc749  package/lab8-mobilesam-encoder-v2.onnx" | sha256sum -c -
+          echo "93915fc7c993ab9d59ab8c9ccd3bce37f7509c81ab4150a74abd4d2abbd8570d  package/lab8-mobilesam-decoder-v2.onnx" | sha256sum -c -
+          test "$(stat -c %s package/lab8-depth-da3-base-int8-v2.onnx)" = "123243519"
+          test "$(stat -c %s package/lab8-mobilesam-encoder-v2.onnx)" = "28157093"
+          test "$(stat -c %s package/lab8-mobilesam-decoder-v2.onnx)" = "16501323"
+
+      - name: Bake expanded professional visual vocabulary
+        shell: bash
+        run: |
+          cat > work/bake_pro_v2.py <<'PY'
+          import base64, hashlib, json
+          import numpy as np
+          import onnxruntime as ort
+          from tokenizers import Tokenizer
+
+          revision='6ef1ebc8b0766a7a8d11b146462c99cdf74dd22d'
+          categories={
+            'Professional framing':[
+              'an extreme close-up detail photograph',
+              'a tight close-up portrait',
+              'a head and shoulders portrait',
+              'a medium close-up portrait',
+              'a waist-up editorial portrait',
+              'a three-quarter portrait',
+              'a full body environmental portrait',
+              'a wide environmental lifestyle photograph',
+              'a symmetrical architectural composition',
+              'a rule of thirds architectural composition'
+            ],
+            'Depth of field':[
+              'very shallow depth of field with strong background bokeh',
+              'moderately shallow depth of field with readable context',
+              'natural moderate depth of field',
+              'deep focus with foreground and background both clear'
+            ],
+            'Lens character':[
+              'an ultra wide angle architectural perspective',
+              'a wide angle photographic perspective',
+              'a natural normal-lens photographic perspective',
+              'a short telephoto portrait perspective',
+              'a compressed telephoto photographic perspective'
+            ],
+            'Professional lighting':[
+              'soft window daylight on the subject',
+              'overcast soft daylight',
+              'golden hour directional light',
+              'blue hour ambient light',
+              'soft studio-style key light',
+              'hard cinematic directional light with defined shadows',
+              'rim light separating the subject from the background',
+              'night practical lighting with visible ambient sources',
+              'high contrast dramatic interior lighting',
+              'balanced luxury interior lighting'
+            ],
+            'Subject placement':[
+              'a main subject placed in the left foreground',
+              'a main subject placed in the center foreground',
+              'a main subject placed in the right foreground',
+              'a main subject integrated naturally into the middle ground',
+              'a main subject separated clearly from the background'
+            ],
+            'Motion character':[
+              'a crisp static photograph without visible motion blur',
+              'subtle subject motion blur',
+              'strong moving-subject motion blur while the environment stays stable',
+              'a panning-style photograph with directional background motion'
+            ],
+            'Architecture intent':[
+              'a luxury residential interior',
+              'a contemporary villa exterior',
+              'a commercial showroom interior',
+              'a hospitality interior',
+              'a landscaped outdoor architectural scene',
+              'an architectural detail photograph',
+              'a furniture-focused interior photograph'
+            ],
+            'Visual quality':[
+              'clean realistic professional photography',
+              'high dynamic range photography with natural contrast',
+              'soft low contrast editorial photography',
+              'cinematic color grading',
+              'neutral accurate material color rendering',
+              'warm luxury color rendering'
+            ]
+          }
+
+          tokenizer=Tokenizer.from_file('work/tokenizer.json')
+          session=ort.InferenceSession('work/text.onnx',providers=['CPUExecutionProvider'])
+          data={}
+          for category,labels in categories.items():
+              rows=[]
+              for label in labels:
+                  tokens=tokenizer.encode('a professional photograph showing '+label+'.')
+                  inputs={
+                    'input_ids':np.array([tokens.ids],dtype=np.int64),
+                    'attention_mask':np.array([tokens.attention_mask],dtype=np.int64)
+                  }
+                  feed={i.name:inputs[i.name] for i in session.get_inputs()}
+                  emb=session.run(['text_embeds'],feed)[0].reshape(-1)
+                  if len(emb)!=512:
+                      raise RuntimeError('Unexpected CLIP embedding dimension')
+                  emb=(emb/np.linalg.norm(emb)).astype('<f4')
+                  rows.append([label,base64.b64encode(emb.tobytes()).decode()])
+              data[category]=rows
+
+          out={'package':'LAB8-Intelligence-Pro','version':2,'revision':revision,'groups':data}
+          raw=json.dumps(out,separators=(',',':')).encode()
+          open('package/pro-vocabulary-v2.json','wb').write(raw)
+          print('PRO_V2_VOCAB_SHA='+hashlib.sha256(raw).hexdigest())
+          print('PRO_V2_VOCAB_BYTES='+str(len(raw)))
+          print('PRO_V2_DESCRIPTORS='+str(sum(map(len,data.values()))))
+          PY
+          python work/bake_pro_v2.py | tee pro-v2-build-info.txt
+
+      - name: Add license notices and capability manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 --retry-all-errors -o package/LICENSE-YOLOX.txt             "https://huggingface.co/opencv/object_detection_yolox/resolve/main/LICENSE"
+          curl -fL --retry 5 --retry-all-errors -o package/LICENSE-CLIP.txt             "https://raw.githubusercontent.com/openai/CLIP/main/LICENSE"
+          curl -fL --retry 5 --retry-all-errors -o package/LICENSE-DEPTH-ANYTHING-3.txt             "https://raw.githubusercontent.com/ByteDance-Seed/Depth-Anything-3/main/LICENSE"
+          curl -fL --retry 5 --retry-all-errors -o package/LICENSE-MOBILE-SAM.txt             "https://raw.githubusercontent.com/ChaoningZhang/MobileSAM/master/LICENSE"
+
+          python - <<'PY'
+          import hashlib, json, os
+          files=[
+            ('lab8-yolox-v1.onnx','object-detection'),
+            ('lab8-scene-v1.onnx','scene-semantics'),
+            ('lab8-depth-da3-base-int8-v2.onnx','relative-depth-and-spatial-geometry'),
+            ('lab8-mobilesam-encoder-v2.onnx','instance-mask-encoder'),
+            ('lab8-mobilesam-decoder-v2.onnx','instance-mask-decoder'),
+            ('pro-vocabulary-v2.json','professional-visual-vocabulary'),
+          ]
+          manifest={
+            'package':'LAB8-Intelligence-Pro',
+            'version':2,
+            'engine':'pro-v2',
+            'baseCompatibility':'lite-v1',
+            'capabilities':[
+              'object detection',
+              'scene semantics',
+              'relative depth map',
+              'foreground/background spatial separation',
+              'precise object masks',
+              'subject-to-background separation analysis',
+              'occlusion-aware scene understanding',
+              'professional framing analysis',
+              'depth-of-field analysis',
+              'lens-character analysis',
+              'professional lighting analysis',
+              'architecture and interior visual intent'
+            ],
+            'files':[]
+          }
+          for name,role in files:
+            raw=open('package/'+name,'rb').read()
+            manifest['files'].append({'name':name,'role':role,'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)})
+          open('package/manifest.json','w').write(json.dumps(manifest,indent=2))
+          PY
+
+          cat > package/THIRD_PARTY_NOTICES.txt <<'EOF'
+          LAB8 Intelligence Pro v2 beta combines several local on-device vision models.
+
+          YOLOX detector:
+          Source: opencv/object_detection_yolox
+          License: Apache-2.0.
+
+          CLIP scene encoder:
+          Source: Xenova/clip-vit-base-patch32, derived from OpenAI CLIP.
+          Model card / base license: MIT.
+
+          Depth Anything 3 Base:
+          Upstream: ByteDance-Seed/Depth-Anything-3.
+          DA3 Base weights: Apache-2.0.
+          This package uses a pinned INT8 ONNX export for Android CPU inference.
+
+          MobileSAM:
+          Upstream weights/code: ChaoningZhang/MobileSAM, Apache-2.0.
+          ONNX export provenance documented by t9749/mobilesam-onnx; export scripts are MIT.
+
+          pro-vocabulary-v2.json contains LAB8-authored labels encoded into fixed CLIP text embeddings at build time.
+          User images stay on device during runtime.
+          EOF
+
+      - name: Build and verify Pro v2 beta ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          touch -t 202601010000 package/*
+          (cd package && zip -X -6 ../LAB8-Intelligence-Pro-v2-beta.zip             lab8-yolox-v1.onnx             lab8-scene-v1.onnx             lab8-depth-da3-base-int8-v2.onnx             lab8-mobilesam-encoder-v2.onnx             lab8-mobilesam-decoder-v2.onnx             pro-vocabulary-v2.json             manifest.json THIRD_PARTY_NOTICES.txt             LICENSE-YOLOX.txt LICENSE-CLIP.txt LICENSE-DEPTH-ANYTHING-3.txt LICENSE-MOBILE-SAM.txt)
+          sha256sum LAB8-Intelligence-Pro-v2-beta.zip | tee LAB8-Intelligence-Pro-v2-beta.zip.sha256
+          unzip -t LAB8-Intelligence-Pro-v2-beta.zip
+          echo "PRO_V2_ZIP_BYTES=$(stat -c %s LAB8-Intelligence-Pro-v2-beta.zip)" | tee -a pro-v2-build-info.txt
+          echo "PRO_V2_ZIP_SHA=$(sha256sum LAB8-Intelligence-Pro-v2-beta.zip | awk '{print $1}')" | tee -a pro-v2-build-info.txt
+
+      - name: Publish isolated beta release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v2.0-pro-beta.1"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --prerelease               --title "LAB8 Intelligence Pro v2 beta 1"               --notes "Development-only Pro v2 package. The Android production channel remains on v1 until runtime integration and device tests pass."
+          fi
+          gh release upload "$TAG"             LAB8-Intelligence-Pro-v2-beta.zip             LAB8-Intelligence-Pro-v2-beta.zip.sha256             pro-v2-build-info.txt             --clobber
