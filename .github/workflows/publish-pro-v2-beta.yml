@@ -1,4 +1,4 @@
-name: Build LAB8 Intelligence Pro v2 beta
+name: Build LAB8 Intelligence Pro v2 near-1GB beta
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ permissions:
 jobs:
   publish-pro-v2-beta:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -46,6 +46,32 @@ jobs:
           # MobileSAM: Apache-2.0 weights with MIT ONNX export.
           curl -fL --retry 5 --retry-all-errors -o package/lab8-mobilesam-encoder-v2.onnx             "https://huggingface.co/t9749/mobilesam-onnx/resolve/main/mobile_sam_image_encoder.onnx"
           curl -fL --retry 5 --retry-all-errors -o package/lab8-mobilesam-decoder-v2.onnx             "https://huggingface.co/t9749/mobilesam-onnx/resolve/main/sam_mask_decoder_single.onnx"
+
+      - name: Download near-1GB Pro semantic and structural models
+        shell: bash
+        run: |
+          set -euo pipefail
+          # SigLIP2 Base @ 512px, full-precision vision tower for stronger high-resolution scene semantics.
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-siglip2-base-512-v2.onnx \
+            "https://huggingface.co/onnx-community/siglip2-base-patch16-512-ONNX/resolve/main/onnx/vision_model.onnx"
+          # Quantized text tower + tokenizer are build-time only; they bake LAB8's fixed semantic vocabulary.
+          curl -fL --retry 5 --retry-all-errors -o work/siglip2-text-int8.onnx \
+            "https://huggingface.co/onnx-community/siglip2-base-patch16-512-ONNX/resolve/main/onnx/text_model_quantized.onnx"
+          curl -fL --retry 5 --retry-all-errors -o work/siglip2-tokenizer.json \
+            "https://huggingface.co/onnx-community/siglip2-base-patch16-512-ONNX/resolve/main/tokenizer.json"
+
+          # DINOv2 Large INT8 adds high-capacity structural/detail features while remaining deployable with ONNX Runtime.
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-dinov2-large-int8-v2.onnx \
+            "https://huggingface.co/onnx-community/dinov2-large-ONNX/resolve/main/onnx/model_quantized.onnx"
+
+      - name: Verify near-1GB Pro model integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "a2c02e842727cc1c5661e54d4e7671676781c4efc0047d3d17f6211593e12b4e  package/lab8-siglip2-base-512-v2.onnx" | sha256sum -c -
+          echo "4b488626a254d7b31bbc8e9749ea45d2558fbf62edefe0ff5d260504676450e4  work/siglip2-text-int8.onnx" | sha256sum -c -
+          echo "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322  work/siglip2-tokenizer.json" | sha256sum -c -
+          echo "973653db89a03e48b378b7107c589899de30054e6028203619bac5f83e062124  package/lab8-dinov2-large-int8-v2.onnx" | sha256sum -c -
 
       - name: Verify all pinned model hashes and sizes
         shell: bash
@@ -169,6 +195,102 @@ jobs:
           PY
           python work/bake_pro_v2.py | tee pro-v2-build-info.txt
 
+      - name: Bake SigLIP2 professional semantic vocabulary
+        shell: bash
+        run: |
+          cat > work/bake_siglip2.py <<'PY'
+          import base64, hashlib, json
+          import numpy as np
+          import onnxruntime as ort
+          from tokenizers import Tokenizer
+
+          categories={
+            'Scene identity':[
+              'luxury residential interior','contemporary villa exterior','commercial showroom',
+              'hospitality interior','landscaped architectural exterior','furniture product scene',
+              'kitchen interior','living room interior','bedroom interior','bathroom interior'
+            ],
+            'Architecture geometry':[
+              'strong one point perspective','strong two point perspective','symmetrical elevation',
+              'deep corridor perspective','open plan interior','double height space',
+              'curved architectural geometry','orthogonal modern geometry'
+            ],
+            'Material character':[
+              'natural wood dominant finishes','polished stone or marble finishes','matte stone finishes',
+              'metal and glass dominant finishes','soft textile dominant finishes','painted plaster walls',
+              'warm natural material palette','cool contemporary material palette'
+            ],
+            'Lighting direction':[
+              'soft frontal daylight','strong side daylight','backlit subject','top lit interior',
+              'warm artificial practical lighting','cool artificial lighting','mixed daylight and artificial light',
+              'dramatic high contrast cinematic lighting'
+            ],
+            'Composition quality':[
+              'clean premium editorial composition','balanced luxury architectural composition',
+              'subject clearly separated from background','cluttered composition',
+              'strong leading lines','centered hero composition','rule of thirds composition'
+            ],
+            'Camera intent':[
+              'ultra wide architectural camera','wide architectural camera','natural normal perspective',
+              'short telephoto portrait compression','telephoto compression','low camera angle',
+              'eye level camera angle','high camera angle'
+            ],
+            'Image quality':[
+              'high detail professional photograph','soft low detail image','natural realistic rendering',
+              'overprocessed rendering','clean material texture detail','visible motion blur',
+              'strong shallow depth of field','deep focus architecture photograph'
+            ]
+          }
+
+          tok=Tokenizer.from_file('work/siglip2-tokenizer.json')
+          eos=tok.token_to_id('<eos>')
+          if eos is None:
+              eos=tok.token_to_id('</s>')
+          if eos is None:
+              raise RuntimeError('SigLIP2 EOS token not found')
+          session=ort.InferenceSession('work/siglip2-text-int8.onnx',providers=['CPUExecutionProvider'])
+          inputs={i.name:i for i in session.get_inputs()}
+          outputs=[o.name for o in session.get_outputs()]
+          preferred='text_embeds' if 'text_embeds' in outputs else ('pooler_output' if 'pooler_output' in outputs else outputs[-1])
+
+          data={}
+          for category,labels in categories.items():
+              rows=[]
+              for label in labels:
+                  ids=tok.encode(label.lower(),add_special_tokens=True).ids
+                  if not ids or ids[-1]!=eos:
+                      ids=ids+[eos]
+                  ids=ids[:64]
+                  ids=ids+[0]*(64-len(ids))
+                  arr=np.asarray([ids],dtype=np.int64)
+                  feed={}
+                  for name in inputs:
+                      if name=='input_ids':
+                          feed[name]=arr
+                      elif name=='attention_mask':
+                          feed[name]=(arr!=0).astype(np.int64)
+                      elif name=='position_ids':
+                          feed[name]=np.arange(64,dtype=np.int64)[None,:]
+                      else:
+                          raise RuntimeError('Unexpected SigLIP2 text input '+name)
+                  out=session.run([preferred],feed)[0].reshape(-1).astype(np.float32)
+                  if out.size!=768:
+                      raise RuntimeError('Unexpected SigLIP2 embedding size '+str(out.size))
+                  n=float(np.linalg.norm(out))
+                  if n==0:
+                      raise RuntimeError('Zero SigLIP2 embedding')
+                  out=(out/n).astype('<f4')
+                  rows.append([label,base64.b64encode(out.tobytes()).decode()])
+              data[category]=rows
+          payload={'package':'LAB8-Intelligence-Pro','version':2,'encoder':'siglip2-base-patch16-512','dimensions':768,'groups':data}
+          raw=json.dumps(payload,separators=(',',':')).encode()
+          open('package/siglip2-vocabulary-v2.json','wb').write(raw)
+          print('SIGLIP2_VOCAB_SHA='+hashlib.sha256(raw).hexdigest())
+          print('SIGLIP2_VOCAB_BYTES='+str(len(raw)))
+          print('SIGLIP2_DESCRIPTORS='+str(sum(map(len,data.values()))))
+          PY
+          python work/bake_siglip2.py | tee -a pro-v2-build-info.txt
+
       - name: Add license notices and capability manifest
         shell: bash
         run: |
@@ -187,6 +309,9 @@ jobs:
             ('lab8-mobilesam-encoder-v2.onnx','instance-mask-encoder'),
             ('lab8-mobilesam-decoder-v2.onnx','instance-mask-decoder'),
             ('pro-vocabulary-v2.json','professional-visual-vocabulary'),
+            ('lab8-siglip2-base-512-v2.onnx','high-resolution-scene-semantics'),
+            ('siglip2-vocabulary-v2.json','siglip2-professional-semantic-vocabulary'),
+            ('lab8-dinov2-large-int8-v2.onnx','high-capacity-structural-features'),
           ]
           manifest={
             'package':'LAB8-Intelligence-Pro',
@@ -205,7 +330,11 @@ jobs:
               'depth-of-field analysis',
               'lens-character analysis',
               'professional lighting analysis',
-              'architecture and interior visual intent'
+              'architecture and interior visual intent',
+              'high-resolution SigLIP2 scene semantics',
+              'large-capacity DINOv2 structural and detail features',
+              'premium material and lighting intent classification',
+              'high-resolution composition and camera-intent analysis'
             ],
             'files':[]
           }
@@ -235,7 +364,18 @@ jobs:
           Upstream weights/code: ChaoningZhang/MobileSAM, Apache-2.0.
           ONNX export provenance documented by t9749/mobilesam-onnx; export scripts are MIT.
 
+          SigLIP2 Base 512:
+          Upstream: google/siglip2-base-patch16-512.
+          License: Apache-2.0.
+          Runtime package contains the high-resolution vision tower and LAB8-authored fixed text embeddings.
+
+          DINOv2 Large:
+          Upstream: facebook/dinov2-large.
+          License: Apache-2.0.
+          Runtime package uses a pinned INT8 ONNX export for high-capacity structural features.
+
           pro-vocabulary-v2.json contains LAB8-authored labels encoded into fixed CLIP text embeddings at build time.
+          siglip2-vocabulary-v2.json contains LAB8-authored labels encoded into fixed SigLIP2 text embeddings at build time.
           User images stay on device during runtime.
           EOF
 
@@ -256,7 +396,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v2.0-pro-beta.1"
+          TAG="v2.0-pro-beta.2"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --prerelease               --title "LAB8 Intelligence Pro v2 beta 1"               --notes "Development-only Pro v2 package. The Android production channel remains on v1 until runtime integration and device tests pass."
           fi
