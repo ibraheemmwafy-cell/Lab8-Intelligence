@@ -1,0 +1,36 @@
+name: Publish LAB8 Studio Preview Build 179
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - .github/workflows/publish-lab8-studio-preview-build179.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download exact Build 179 artifact
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 'https://sdmntprpolandcentral.oaiusercontent.com/files/00000000-5e40-820a-8490-4d11db768b32/raw?se=2026-11-28T23%3A33%3A40Z&sp=r&sv=2026-06-06&sr=b&scid=48579caa-1998-56c6-8cc4-da5d0b9e12af&skoid=061609b8-1cdb-4a5b-9e68-c7ab9a523a8f&sktid=a48cca56-e6da-484e-a814-9c849652bcb3&skt=2026-11-28T07%3A00%3A09Z&ske=2026-11-29T07%3A00%3A09Z&sks=b&skv=2026-06-06&sig=mG9B5ZyNj3nKWM9Kmam%2BiEJVqFX1jO1AtGT7yKjcRSE%3D' -o build179.zip
+          mkdir build179
+          unzip -q build179.zip -d build179
+          test -f build179/app-debug.apk
+          echo "0e6daddce55e1214c8fb799542ae840a6734e759f99074c621065957320a59d4  build179/app-debug.apk" | sha256sum -c -
+          test "$(stat -c '%s' build179/app-debug.apk)" = "80329091"
+          mv build179/app-debug.apk LAB8-Studio-V2.3-Preview-Build179.apk
+
+      - name: Publish public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: lab8-studio-v2.3.0-preview-build179
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo ibraheemmwafy-cell/Lab8-Intelligence >/dev/null 2>&1; then
+            gh release create "$TAG"               --repo ibraheemmwafy-cell/Lab8-Intelligence               --title "LAB8 Studio V2.3 Preview — Build 179"               --notes "Public Android Preview APK from LAB8 Studio Build #179. SHA256: 0e6daddce55e1214c8fb799542ae840a6734e759f99074c621065957320a59d4. Preview/testing only."               --prerelease
+          fi
+          gh release upload "$TAG" LAB8-Studio-V2.3-Preview-Build179.apk             --repo ibraheemmwafy-cell/Lab8-Intelligence             --clobber
