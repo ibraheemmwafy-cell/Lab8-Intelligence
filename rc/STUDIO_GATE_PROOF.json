@@ -1,0 +1,17 @@
+{
+  "studioRepo": "ibraheemmwafy-cell/Lab8-studio",
+  "studioSha": "40e9ebd9acecac2b495853b0aad0beb8c7a0d90e",
+  "android": {
+    "workflow": "Build and test LAB8 Android",
+    "runNumber": 158,
+    "runId": 46195566593,
+    "conclusion": "success"
+  },
+  "packageValidation": {
+    "workflow": "Pro V2 experimental package validation",
+    "runNumber": 16,
+    "runId": 46195566565,
+    "conclusion": "success"
+  },
+  "production": false
+}
