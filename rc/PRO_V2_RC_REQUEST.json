@@ -2,5 +2,8 @@
   "tag": "v2.0-pro-rc.1",
   "studioSha": "40e9ebd9acecac2b495853b0aad0beb8c7a0d90e",
   "purpose": "Package 1 release candidate built only after exact Studio Android and Pro V2 validation gates pass",
-  "production": false
+  "production": false,
+  "retry": 2,
+  "validationMode": "vendored-private-studio-proof",
+  "workflowCommit": "1d33f46cf4c55a9d6e6242c88cca2b1765c24fca"
 }
