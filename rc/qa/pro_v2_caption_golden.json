@@ -1,0 +1,20 @@
+{
+  "person.jpg": {
+    "requiredAny": [
+      [
+        "woman",
+        "person"
+      ],
+      [
+        "uniform",
+        "military"
+      ]
+    ],
+    "forbidden": [
+      "dog",
+      "car",
+      "kitchen",
+      "landscape"
+    ]
+  }
+}
