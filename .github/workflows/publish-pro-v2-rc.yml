@@ -1,0 +1,193 @@
+name: Publish Pro V2 release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      studio_sha:
+        description: Exact validated Lab8-studio commit SHA
+        required: true
+        type: string
+      rc_tag:
+        description: Prerelease tag such as v2.0-pro-rc.1
+        required: true
+        default: v2.0-pro-rc.1
+        type: string
+  push:
+    branches: [development/pro-v2-rc]
+    paths: ['rc/PRO_V2_RC_REQUEST.json']
+
+permissions:
+  contents: write
+
+jobs:
+  build-validate-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Resolve immutable RC request
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            STUDIO_SHA='${{ inputs.studio_sha }}'
+            RC_TAG='${{ inputs.rc_tag }}'
+          else
+            STUDIO_SHA="$(python -c "import json;print(json.load(open('rc/PRO_V2_RC_REQUEST.json'))['studioSha'])")"
+            RC_TAG="$(python -c "import json;print(json.load(open('rc/PRO_V2_RC_REQUEST.json'))['tag'])")"
+          fi
+          [[ "$STUDIO_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid studio SHA"; exit 1; }
+          [[ "$RC_TAG" =~ ^v2\.0-pro-rc\.[0-9]+$ ]] || { echo "Invalid RC tag"; exit 1; }
+          echo "STUDIO_SHA=$STUDIO_SHA" >> "$GITHUB_ENV"
+          echo "RC_TAG=$RC_TAG" >> "$GITHUB_ENV"
+
+      - name: Install validation runtime
+        run: python -m pip install onnx onnxruntime==1.23.2 pillow tokenizers==0.22.1
+
+      - name: Fetch pinned Studio validation sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa fixture
+          BASE="https://raw.githubusercontent.com/ibraheemmwafy-cell/Lab8-studio/$STUDIO_SHA"
+          for f in repair_pro_v2_conv.py test_pro_v2_conv.py pro_v2_repack.py pro_v2_smoke.py pro_v2_contract_audit.py pro_v2_caption_smoke.py; do
+            curl -fL --retry 4 --retry-all-errors -o "qa/$f" "$BASE/qa/$f"
+          done
+          curl -fL --retry 4 --retry-all-errors -o fixture/person.jpg "$BASE/app/src/androidTest/assets/person.jpg"
+
+      - name: Download and verify immutable beta3 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 4 --retry-all-errors -o source-beta3.zip \
+            https://github.com/ibraheemmwafy-cell/Lab8-Intelligence/releases/download/v2.0-pro-beta.3/LAB8-Intelligence-Pro-v2-beta.zip
+          echo '772be8813eb2c6ff364ad885a850362415361691975de0f9c505a8d0d656afa8  source-beta3.zip' | sha256sum -c -
+          python qa/test_pro_v2_conv.py
+          python qa/pro_v2_repack.py source-beta3.zip repaired.zip
+
+      - name: Add explicit RC license notices and metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf rcdir
+          mkdir rcdir
+          unzip -q repaired.zip -d rcdir
+          curl -fL --retry 4 --retry-all-errors -o rcdir/LICENSE-SIGLIP2.txt https://www.apache.org/licenses/LICENSE-2.0.txt
+          curl -fL --retry 4 --retry-all-errors -o rcdir/LICENSE-DINOV2.txt https://raw.githubusercontent.com/facebookresearch/dinov2/main/LICENSE
+          cat >> rcdir/THIRD_PARTY_NOTICES.txt <<'EOF'
+
+          SigLIP2 Base 512:
+          Upstream: google/siglip2-base-patch16-512.
+          License: Apache-2.0. A copy of Apache-2.0 is included as LICENSE-SIGLIP2.txt.
+
+          DINOv2 Large:
+          Upstream: facebook/dinov2-large / facebookresearch/dinov2.
+          License: Apache-2.0. A copy is included as LICENSE-DINOV2.txt.
+
+          Florence-2 Base:
+          Upstream: microsoft/Florence-2-base and pinned onnx-community/Florence-2-base export.
+          License: MIT. A copy is included as LICENSE-FLORENCE2.txt.
+          EOF
+          python - <<'PY'
+          import hashlib,json,pathlib,os
+          root=pathlib.Path('rcdir')
+          manifest=json.loads((root/'manifest.json').read_text())
+          manifest['releaseCandidate']=True
+          manifest['releaseChannel']='rc'
+          manifest['studioValidationSha']=os.environ['STUDIO_SHA']
+          by_name={x['name']:x for x in manifest['files']}
+          for name in ['LICENSE-SIGLIP2.txt','LICENSE-DINOV2.txt','THIRD_PARTY_NOTICES.txt']:
+              p=root/name
+              entry={'name':name,'role':'license-notice','sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'bytes':p.stat().st_size}
+              if name in by_name:
+                  by_name[name].update(entry)
+              else:
+                  manifest['files'].append(entry)
+          (root/'manifest.json').write_text(json.dumps(manifest,indent=2,sort_keys=True))
+          PY
+
+      - name: Build deterministic RC archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib,zipfile
+          root=pathlib.Path('rcdir')
+          out=pathlib.Path('LAB8-Intelligence-Pro-v2-rc.zip')
+          with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(root.iterdir(),key=lambda x:x.name):
+                  if not p.is_file(): continue
+                  info=zipfile.ZipInfo(p.name,date_time=(2026,1,1,0,0,0))
+                  info.compress_type=zipfile.ZIP_DEFLATED
+                  info.external_attr=0o100644 << 16
+                  with p.open('rb') as src,z.open(info,'w',force_zip64=True) as dst:
+                      while True:
+                          b=src.read(1024*1024)
+                          if not b: break
+                          dst.write(b)
+          PY
+          unzip -t LAB8-Intelligence-Pro-v2-rc.zip
+          sha256sum LAB8-Intelligence-Pro-v2-rc.zip | tee LAB8-Intelligence-Pro-v2-rc.zip.sha256
+
+      - name: Validate all models, exported interfaces and a real image
+        shell: bash
+        run: |
+          set -euo pipefail
+          python qa/pro_v2_smoke.py LAB8-Intelligence-Pro-v2-rc.zip
+          python qa/pro_v2_contract_audit.py LAB8-Intelligence-Pro-v2-rc.zip pro-v2-contract.json
+          python qa/pro_v2_caption_smoke.py LAB8-Intelligence-Pro-v2-rc.zip fixture/person.jpg
+          python - <<'PY'
+          import json,zipfile
+          with zipfile.ZipFile('LAB8-Intelligence-Pro-v2-rc.zip') as z:
+              m=json.loads(z.read('manifest.json'))
+              assert m['releaseCandidate'] is True
+              names={x['name'] for x in m['files']}
+              assert {'LICENSE-SIGLIP2.txt','LICENSE-DINOV2.txt'}.issubset(names)
+          print('RC license and manifest gate passed')
+          PY
+
+      - name: Write RC build record
+        shell: bash
+        run: |
+          {
+            echo "RC_TAG=$RC_TAG"
+            echo "STUDIO_SHA=$STUDIO_SHA"
+            echo "SOURCE_BETA3_SHA256=772be8813eb2c6ff364ad885a850362415361691975de0f9c505a8d0d656afa8"
+            echo "RC_SHA256=$(sha256sum LAB8-Intelligence-Pro-v2-rc.zip | awk '{print $1}')"
+            echo "RC_BYTES=$(stat -c %s LAB8-Intelligence-Pro-v2-rc.zip)"
+          } | tee pro-v2-rc-build-info.txt
+
+      - name: Publish isolated prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RC_TAG" >/dev/null 2>&1; then
+            echo "RC tag already exists; refusing to overwrite immutable candidate."
+            exit 1
+          fi
+          gh release create "$RC_TAG" --prerelease --target main \
+            --title "LAB8 Intelligence Pro Generation 2 RC" \
+            --notes "Release candidate only. Not the production Android channel. Built from immutable beta3 source and validated against Studio commit $STUDIO_SHA." \
+            LAB8-Intelligence-Pro-v2-rc.zip \
+            LAB8-Intelligence-Pro-v2-rc.zip.sha256 \
+            pro-v2-contract.json \
+            pro-v2-rc-build-info.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pro-v2-rc-validation
+          path: |
+            LAB8-Intelligence-Pro-v2-rc.zip.sha256
+            pro-v2-contract.json
+            pro-v2-rc-build-info.txt
+          if-no-files-found: ignore
