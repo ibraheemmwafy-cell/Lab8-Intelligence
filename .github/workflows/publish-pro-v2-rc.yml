@@ -49,7 +49,7 @@ jobs:
           echo "RC_TAG=$RC_TAG" >> "$GITHUB_ENV"
 
       - name: Install validation runtime
-        run: python -m pip install onnx onnxruntime==1.23.2 pillow tokenizers==0.22.1
+        run: python -m pip install onnx onnxruntime==1.23.2 pillow tokenizers==0.22.1 regex
 
       - name: Fetch pinned Studio validation sources
         shell: bash
@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           mkdir -p qa fixture
           BASE="https://raw.githubusercontent.com/ibraheemmwafy-cell/Lab8-studio/$STUDIO_SHA"
-          for f in repair_pro_v2_conv.py test_pro_v2_conv.py pro_v2_repack.py pro_v2_smoke.py pro_v2_contract_audit.py pro_v2_caption_smoke.py; do
+          for f in repair_pro_v2_conv.py test_pro_v2_conv.py pro_v2_repack.py pro_v2_smoke.py pro_v2_contract_audit.py pro_v2_tokenizer_contract.py pro_v2_caption_smoke.py pro_v2_caption_golden.json; do
             curl -fL --retry 4 --retry-all-errors -o "qa/$f" "$BASE/qa/$f"
           done
           curl -fL --retry 4 --retry-all-errors -o fixture/person.jpg "$BASE/app/src/androidTest/assets/person.jpg"
@@ -142,7 +142,8 @@ jobs:
           set -euo pipefail
           python qa/pro_v2_smoke.py LAB8-Intelligence-Pro-v2-rc.zip
           python qa/pro_v2_contract_audit.py LAB8-Intelligence-Pro-v2-rc.zip pro-v2-contract.json
-          python qa/pro_v2_caption_smoke.py LAB8-Intelligence-Pro-v2-rc.zip fixture/person.jpg
+          python qa/pro_v2_tokenizer_contract.py LAB8-Intelligence-Pro-v2-rc.zip
+          python qa/pro_v2_caption_smoke.py LAB8-Intelligence-Pro-v2-rc.zip fixture/person.jpg qa/pro_v2_caption_golden.json
           python - <<'PY'
           import json,zipfile
           with zipfile.ZipFile('LAB8-Intelligence-Pro-v2-rc.zip') as z:
