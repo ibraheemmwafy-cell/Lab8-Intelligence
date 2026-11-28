@@ -64,6 +64,21 @@ jobs:
           curl -fL --retry 5 --retry-all-errors -o package/lab8-dinov2-large-int8-v2.onnx \
             "https://huggingface.co/onnx-community/dinov2-large-ONNX/resolve/main/onnx/model_quantized.onnx"
 
+      - name: Download Florence-2 multimodal understanding stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLORENCE_REV="8b26ab8fc57367e2ecb7636af53ed0327ce2a0b3"
+          BASE="https://huggingface.co/onnx-community/Florence-2-base/resolve/${FLORENCE_REV}"
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-florence2-vision-int8-v2.onnx "${BASE}/onnx/vision_encoder_int8.onnx"
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-florence2-encoder-int8-v2.onnx "${BASE}/onnx/encoder_model_int8.onnx"
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-florence2-decoder-int8-v2.onnx "${BASE}/onnx/decoder_model_int8.onnx"
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-florence2-decoder-past-int8-v2.onnx "${BASE}/onnx/decoder_with_past_model_int8.onnx"
+          curl -fL --retry 5 --retry-all-errors -o package/lab8-florence2-embed-int8-v2.onnx "${BASE}/onnx/embed_tokens_int8.onnx"
+          for name in config.json generation_config.json preprocessor_config.json processor_config.json tokenizer.json tokenizer_config.json added_tokens.json merges.txt special_tokens_map.json vocab.json; do
+            curl -fL --retry 5 --retry-all-errors -o "package/florence2-${name}" "${BASE}/${name}"
+          done
+
       - name: Verify near-1GB Pro model integrity
         shell: bash
         run: |
@@ -299,6 +314,7 @@ jobs:
           curl -fL --retry 5 --retry-all-errors -o package/LICENSE-CLIP.txt             "https://raw.githubusercontent.com/openai/CLIP/main/LICENSE"
           curl -fL --retry 5 --retry-all-errors -o package/LICENSE-DEPTH-ANYTHING-3.txt             "https://raw.githubusercontent.com/ByteDance-Seed/Depth-Anything-3/main/LICENSE"
           curl -fL --retry 5 --retry-all-errors -o package/LICENSE-MOBILE-SAM.txt             "https://raw.githubusercontent.com/ChaoningZhang/MobileSAM/master/LICENSE"
+          curl -fL --retry 5 --retry-all-errors -o package/LICENSE-FLORENCE2.txt             "https://huggingface.co/microsoft/Florence-2-base/resolve/main/LICENSE"
 
           python - <<'PY'
           import hashlib, json, os
@@ -312,6 +328,21 @@ jobs:
             ('lab8-siglip2-base-512-v2.onnx','high-resolution-scene-semantics'),
             ('siglip2-vocabulary-v2.json','siglip2-professional-semantic-vocabulary'),
             ('lab8-dinov2-large-int8-v2.onnx','high-capacity-structural-features'),
+            ('lab8-florence2-vision-int8-v2.onnx','multimodal-vision-encoder'),
+            ('lab8-florence2-encoder-int8-v2.onnx','multimodal-text-encoder'),
+            ('lab8-florence2-decoder-int8-v2.onnx','multimodal-decoder'),
+            ('lab8-florence2-decoder-past-int8-v2.onnx','multimodal-decoder-cached'),
+            ('lab8-florence2-embed-int8-v2.onnx','multimodal-token-embeddings'),
+            ('florence2-config.json','florence-config'),
+            ('florence2-generation_config.json','florence-generation-config'),
+            ('florence2-preprocessor_config.json','florence-preprocessor-config'),
+            ('florence2-processor_config.json','florence-processor-config'),
+            ('florence2-tokenizer.json','florence-tokenizer'),
+            ('florence2-tokenizer_config.json','florence-tokenizer-config'),
+            ('florence2-added_tokens.json','florence-added-tokens'),
+            ('florence2-merges.txt','florence-merges'),
+            ('florence2-special_tokens_map.json','florence-special-tokens'),
+            ('florence2-vocab.json','florence-vocab'),
           ]
           manifest={
             'package':'LAB8-Intelligence-Pro',
@@ -334,7 +365,10 @@ jobs:
               'high-resolution SigLIP2 scene semantics',
               'large-capacity DINOv2 structural and detail features',
               'premium material and lighting intent classification',
-              'high-resolution composition and camera-intent analysis'
+              'high-resolution composition and camera-intent analysis',
+              'detailed multimodal image captioning',
+              'open-vocabulary region description',
+              'phrase grounding and region localization'
             ],
             'files':[]
           }
@@ -376,7 +410,7 @@ jobs:
 
           pro-vocabulary-v2.json contains LAB8-authored labels encoded into fixed CLIP text embeddings at build time.
           siglip2-vocabulary-v2.json contains LAB8-authored labels encoded into fixed SigLIP2 text embeddings at build time.
-          User images stay on device during runtime.
+          Florence-2 Base adds detailed captioning, region description and grounding after Android runtime integration.\n\n          User images stay on device during runtime.
           EOF
 
       - name: Build and verify Pro v2 beta ZIP
@@ -384,10 +418,15 @@ jobs:
         run: |
           set -euo pipefail
           touch -t 202601010000 package/*
-          (cd package && zip -X -6 ../LAB8-Intelligence-Pro-v2-beta.zip             lab8-yolox-v1.onnx             lab8-scene-v1.onnx             lab8-depth-da3-base-int8-v2.onnx             lab8-mobilesam-encoder-v2.onnx             lab8-mobilesam-decoder-v2.onnx             pro-vocabulary-v2.json             manifest.json THIRD_PARTY_NOTICES.txt             LICENSE-YOLOX.txt LICENSE-CLIP.txt LICENSE-DEPTH-ANYTHING-3.txt LICENSE-MOBILE-SAM.txt)
+          (
+            cd package
+            find . -maxdepth 1 -type f -printf '%f\n' | sort | zip -X -6 ../LAB8-Intelligence-Pro-v2-beta.zip -@
+          )
           sha256sum LAB8-Intelligence-Pro-v2-beta.zip | tee LAB8-Intelligence-Pro-v2-beta.zip.sha256
           unzip -t LAB8-Intelligence-Pro-v2-beta.zip
-          echo "PRO_V2_ZIP_BYTES=$(stat -c %s LAB8-Intelligence-Pro-v2-beta.zip)" | tee -a pro-v2-build-info.txt
+          ZIP_BYTES="$(stat -c %s LAB8-Intelligence-Pro-v2-beta.zip)"
+          test "$ZIP_BYTES" -lt 1500000000 || { echo "Pro package exceeds 1.5 GB cap"; exit 1; }
+          echo "PRO_V2_ZIP_BYTES=$ZIP_BYTES" | tee -a pro-v2-build-info.txt
           echo "PRO_V2_ZIP_SHA=$(sha256sum LAB8-Intelligence-Pro-v2-beta.zip | awk '{print $1}')" | tee -a pro-v2-build-info.txt
 
       - name: Publish isolated beta release
@@ -396,8 +435,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v2.0-pro-beta.2"
+          TAG="v2.0-pro-beta.3"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --prerelease               --title "LAB8 Intelligence Pro v2 beta 1"               --notes "Development-only Pro v2 package. The Android production channel remains on v1 until runtime integration and device tests pass."
+            gh release create "$TAG" --prerelease               --title "LAB8 Intelligence Pro v2 beta 3"               --notes "Development-only Pro v2 package. The Android production channel remains on v1 until runtime integration and device tests pass."
           fi
           gh release upload "$TAG"             LAB8-Intelligence-Pro-v2-beta.zip             LAB8-Intelligence-Pro-v2-beta.zip.sha256             pro-v2-build-info.txt             --clobber
