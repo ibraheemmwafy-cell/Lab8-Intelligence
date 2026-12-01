@@ -1,0 +1,42 @@
+name: Publish LAB8 Studio V2.3.1 Preview Build 206
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - .github/workflows/publish-lab8-studio-v231-preview-build206.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify exact Build 206 APK
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 'https://sdmntprpolandcentral.oaiusercontent.com/files/00000000-4494-820a-bba2-57b70ac787d5/raw?se=2026-12-01T02%3A37%3A18Z&sp=r&sv=2026-06-06&sr=b&scid=95f094a8-c6a2-5bcb-9798-713ec8bda30f&skoid=061609b8-1cdb-4a5b-9e68-c7ab9a523a8f&sktid=a48cca56-e6da-484e-a814-9c849652bcb3&skt=2026-11-30T23%3A48%3A21Z&ske=2026-12-01T23%3A48%3A21Z&sks=b&skv=2026-06-06&sig=PLApmz%2B5KkPSMAeEJd7Pjv0qbcvq7gjzUxuphXSf%2BUA%3D' -o build206.zip
+          mkdir build206
+          unzip -q build206.zip -d build206
+          test -f build206/app-debug.apk
+          echo "61af14cf7703c4cdbe4f4b6dd3d987eb4a58d88cac95e30b80a2ce0db64be0e4  build206/app-debug.apk" | sha256sum -c -
+          test "$(stat -c '%s' build206/app-debug.apk)" = "80334699"
+          mv build206/app-debug.apk LAB8-Studio-V2.3.1-Preview-Build206.apk
+
+      - name: Publish public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: lab8-studio-v2.3.1-preview-build206
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo ibraheemmwafy-cell/Lab8-Intelligence >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo ibraheemmwafy-cell/Lab8-Intelligence \
+              --title "LAB8 Studio V2.3.1 Preview — Build 206" \
+              --notes "Public Android Preview APK from LAB8 Studio Build #206. Includes enforced Close-Up framing, Lite-analysis priority rules, stronger PBR/material realism, explicit material/color/lighting edit exceptions, coherent people demographics/wardrobe, coherent focus/weather/lighting-temperature selections, camera-aware aspect-ratio handling, and regression coverage. Workspace + Android + signature + emulator/device tests PASS. SHA256: 61af14cf7703c4cdbe4f4b6dd3d987eb4a58d88cac95e30b80a2ce0db64be0e4. Preview/testing only." \
+              --prerelease
+          fi
+          gh release upload "$TAG" LAB8-Studio-V2.3.1-Preview-Build206.apk \
+            --repo ibraheemmwafy-cell/Lab8-Intelligence \
+            --clobber
