@@ -1,0 +1,42 @@
+name: Publish LAB8 Studio V2.3.1 Preview Build 198
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - .github/workflows/publish-lab8-studio-v231-preview-build198.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify exact Build 198 APK
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 'https://sdmntprpolandcentral.oaiusercontent.com/files/00000000-f488-820a-89e6-86db4fb06fe9/raw?se=2026-12-01T02%3A22%3A42Z&sp=r&sv=2026-06-06&sr=b&scid=7729d5de-05ac-5094-a027-eb4d2ddd8f0b&skoid=061609b8-1cdb-4a5b-9e68-c7ab9a523a8f&sktid=a48cca56-e6da-484e-a814-9c849652bcb3&skt=2026-11-30T23%3A52%3A32Z&ske=2026-12-01T23%3A52%3A32Z&sks=b&skv=2026-06-06&sig=BWhESv7YwjrRWghgWUbW0YToAcdVUGTAq2DwyosSzRs%3D' -o build198.zip
+          mkdir build198
+          unzip -q build198.zip -d build198
+          test -f build198/app-debug.apk
+          echo "e4b0f6791d22463b2ec87fa4064c08bbf068a41b94a2488133059c9122807eea  build198/app-debug.apk" | sha256sum -c -
+          test "$(stat -c '%s' build198/app-debug.apk)" = "80333615"
+          mv build198/app-debug.apk LAB8-Studio-V2.3.1-Preview-Build198.apk
+
+      - name: Publish public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: lab8-studio-v2.3.1-preview-build198
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo ibraheemmwafy-cell/Lab8-Intelligence >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo ibraheemmwafy-cell/Lab8-Intelligence \
+              --title "LAB8 Studio V2.3.1 Preview — Build 198" \
+              --notes "Public Android Preview APK from LAB8 Studio Build #198. Camera framing, PBR/material realism, lighting priority, people placement, conflict normalization and Lite-analysis priority fixes included. Device/emulator validation PASS. SHA256: e4b0f6791d22463b2ec87fa4064c08bbf068a41b94a2488133059c9122807eea. Preview/testing only." \
+              --prerelease
+          fi
+          gh release upload "$TAG" LAB8-Studio-V2.3.1-Preview-Build198.apk \
+            --repo ibraheemmwafy-cell/Lab8-Intelligence \
+            --clobber
