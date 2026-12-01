@@ -1,0 +1,42 @@
+name: Publish LAB8 Studio V2.3.2 Preview Build 210
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - .github/workflows/publish-lab8-studio-v232-preview-build210.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify exact Build 210 APK
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 'https://sdmntprdenmarkeast.oaiusercontent.com/files/00000000-ef90-8210-8852-aa68292eaa3a/raw?se=2026-12-01T07%3A09%3A02Z&sp=r&sv=2026-06-06&sr=b&scid=fbe533f0-17f2-5f40-8b3d-f06434ec4f3d&skoid=061609b8-1cdb-4a5b-9e68-c7ab9a523a8f&sktid=a48cca56-e6da-484e-a814-9c849652bcb3&skt=2026-11-30T23%3A50%3A35Z&ske=2026-12-01T23%3A50%3A35Z&sks=b&skv=2026-06-06&sig=wUmylSm4XG8SKPWVqpzx6i0jF7DmIoU8cgjE/AIbNMA%3D' -o build210.zip
+          mkdir build210
+          unzip -q build210.zip -d build210
+          test -f build210/app-debug.apk
+          echo "2c946cc240473b13e8e45413ff9a2d5d6e0ca7ddc4790abd94d730da96ca44d5  build210/app-debug.apk" | sha256sum -c -
+          test "$(stat -c '%s' build210/app-debug.apk)" = "80334799"
+          mv build210/app-debug.apk LAB8-Studio-V2.3.2-Preview-Build210.apk
+
+      - name: Publish public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: lab8-studio-v2.3.2-preview-build210
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo ibraheemmwafy-cell/Lab8-Intelligence >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo ibraheemmwafy-cell/Lab8-Intelligence \
+              --title "LAB8 Studio V2.3.2 Preview — Build 210" \
+              --notes "Public Android Preview APK from LAB8 Studio Build #210. Includes exact acceptance coverage for Wide-source Local AI + PBR 100% + mandatory Close-Up + five-person scenes; camera priority above people count; explicit-only material/color replacement permissions; protected original colors filtered when explicit edits require it; coherent people, lighting, focus and weather selections. Workspace acceptance + Android + signature + emulator/device tests PASS. SHA256: 2c946cc240473b13e8e45413ff9a2d5d6e0ca7ddc4790abd94d730da96ca44d5. Preview/testing only." \
+              --prerelease
+          fi
+          gh release upload "$TAG" LAB8-Studio-V2.3.2-Preview-Build210.apk \
+            --repo ibraheemmwafy-cell/Lab8-Intelligence \
+            --clobber
